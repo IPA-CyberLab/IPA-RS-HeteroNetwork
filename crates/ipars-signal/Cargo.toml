@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 chrono.workspace = true
 ipars-types = { path = "../ipars-types" }
+thiserror.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
