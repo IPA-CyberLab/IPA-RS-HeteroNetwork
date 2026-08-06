@@ -10,6 +10,14 @@ import {
 
 test("node and path presentation helpers normalize API values", () => {
   assert.equal(shortId("node-abcdefghijklmnopqrstuvwxyz").includes("…"), true);
+  assert.equal(
+    nodeDisplayName({
+      node_id: "node-a",
+      display_name: "example-node-8aaad",
+      hostname: "compute-vm",
+    }),
+    "example-node-8aaad",
+  );
   assert.equal(nodeDisplayName({ node_id: "node-a", hostname: "example-node-b78a3" }), "example-node-b78a3");
   assert.equal(nodeDisplayName({ node_id: "node-a" }), "node-a");
   assert.equal(pathState("DirectNatTraversal"), "direct_nat_traversal");
