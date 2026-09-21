@@ -39,6 +39,8 @@ class DatabaseHaPreparationTests(unittest.TestCase):
         self.assertNotIn("name", groups["postgres_members"]["hosts"]["example-node-88d3b"])
         self.assertEqual(groups["postgres_members"]["hosts"]["example-node-f5c1b"]["postgres_name"], "db-e")
         self.assertEqual(groups["postgres_dcs_only"]["hosts"]["example-node-5bdb5"]["postgres_name"], "db-g")
+        self.assertEqual(groups["enrollment_issuer"]["hosts"]["example-node-4e3d5"]["vpn_ip"],
+                         "10.250.0.10")
         for name in ("inventory.json", "known_hosts"):
             self.assertEqual((self.work / name).stat().st_mode & 0o777, 0o600)
 
