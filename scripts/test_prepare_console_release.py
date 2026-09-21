@@ -95,7 +95,12 @@ class ConsoleReleasePreparationTests(unittest.TestCase):
                 self.assertEqual(archive.extractfile(member).read(), self.files[f"bin/{name}"])
         rendered = json.loads((self.work / "inventory.json").read_text())
         groups = rendered["all"]["children"]
-        self.assertEqual(sum(len(group["hosts"]) for group in groups.values()), 6)
+        self.assertEqual({
+            name for group in groups.values() for name in group["hosts"]
+        }, {"example-node-4e3d5", "example-node-00fc4", "example-node-b78a3", "example-node-5bdb5", "example-node-f5c1b", "example-node-88d3b"})
+        self.assertEqual(set(groups["postgres_members"]["hosts"]), {"example-node-f5c1b", "example-node-88d3b"})
+        self.assertEqual(set(groups["postgres_dcs_only"]["hosts"]), {"example-node-5bdb5"})
+        self.assertEqual(groups["postgres_members"]["hosts"]["example-node-88d3b"]["postgres_name"], "db-b")
         self.assertIn("ProxyCommand=ssh", groups["enrollment_issuer"]["hosts"]
                       ["example-node-4e3d5"]["ansible_ssh_common_args"])
         for name in ("known_hosts", "inventory.json", "native-bin.tar.gz"):
