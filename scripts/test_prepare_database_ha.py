@@ -36,6 +36,7 @@ class DatabaseHaPreparationTests(unittest.TestCase):
         inventory = json.loads((self.work / "inventory.json").read_text())
         groups = inventory["all"]["children"]
         self.assertEqual(groups["postgres_members"]["hosts"]["example-node-88d3b"]["postgres_name"], "db-b")
+        self.assertNotIn("name", groups["postgres_members"]["hosts"]["example-node-88d3b"])
         self.assertEqual(groups["postgres_members"]["hosts"]["example-node-f5c1b"]["postgres_name"], "db-e")
         self.assertEqual(groups["postgres_dcs_only"]["hosts"]["example-node-5bdb5"]["postgres_name"], "db-g")
         for name in ("inventory.json", "known_hosts"):
