@@ -99,7 +99,7 @@ class ConsoleReleasePreparationTests(unittest.TestCase):
             name for group in groups.values() for name in group["hosts"]
         }, {"example-node-4e3d5", "example-node-00fc4", "example-node-b78a3", "example-node-5bdb5", "example-node-f5c1b", "example-node-88d3b"})
         self.assertEqual(set(groups["postgres_members"]["hosts"]), {"example-node-f5c1b", "example-node-88d3b"})
-        self.assertEqual(set(groups["postgres_dcs_only"]["hosts"]), {"example-node-5bdb5"})
+        self.assertEqual(set(groups["postgres_dcs_only"]["hosts"]), {"example-node-4e3d5"})
         self.assertEqual(groups["postgres_members"]["hosts"]["example-node-88d3b"]["postgres_name"], "db-b")
         self.assertIn("ProxyCommand=ssh", groups["enrollment_issuer"]["hosts"]
                       ["example-node-4e3d5"]["ansible_ssh_common_args"])
