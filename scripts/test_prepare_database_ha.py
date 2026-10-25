@@ -30,15 +30,15 @@ class DatabaseHaPreparationTests(unittest.TestCase):
         result = PREPARE.prepare(self.work, self.key)
         self.assertEqual(result, {
             "result": "prepared",
-            "postgres_members": ["example-node-f5c1b", "example-node-88d3b"],
-            "postgres_dcs_only": ["example-node-4e3d5"],
+            "postgres_members": ["example-node-4e3d5", "example-node-f5c1b", "example-node-88d3b"],
+            "postgres_dcs_only": [],
         })
         inventory = json.loads((self.work / "inventory.json").read_text())
         groups = inventory["all"]["children"]
         self.assertEqual(groups["postgres_members"]["hosts"]["example-node-88d3b"]["postgres_name"], "db-b")
         self.assertNotIn("name", groups["postgres_members"]["hosts"]["example-node-88d3b"])
         self.assertEqual(groups["postgres_members"]["hosts"]["example-node-f5c1b"]["postgres_name"], "db-e")
-        self.assertEqual(groups["postgres_dcs_only"]["hosts"]["example-node-4e3d5"]["postgres_name"], "db-h")
+        self.assertEqual(groups["postgres_members"]["hosts"]["example-node-4e3d5"]["postgres_name"], "db-h")
         self.assertEqual(groups["enrollment_issuer"]["hosts"]["example-node-4e3d5"]["vpn_ip"],
                          "10.250.0.10")
         for name in ("inventory.json", "known_hosts"):
