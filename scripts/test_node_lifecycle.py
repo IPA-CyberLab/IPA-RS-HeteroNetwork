@@ -98,3 +98,8 @@ class NodeLifecycleTests(unittest.TestCase):
                 storage = next(r for r in resources if r["apiVersion"].startswith("longhorn.io/") and r["metadata"]["name"] == "example-node-f5c1b")
                 self.assertEqual(node["spec"]["unschedulable"], state == "stopped")
                 self.assertEqual(storage["spec"]["allowScheduling"], state == "active")
+                if state == "stopped":
+                    self.assertEqual(node["metadata"]["labels"]["networking.heteronetwork.io/turn-ingress"], "false")
+                for name in ("example-node-88d3b", "example-node-4e3d5"):
+                    worker = next(r for r in resources if r["apiVersion"] == "v1" and r["metadata"]["name"] == name)
+                    self.assertEqual(worker["metadata"]["labels"]["networking.heteronetwork.io/turn-ingress"], "true")
