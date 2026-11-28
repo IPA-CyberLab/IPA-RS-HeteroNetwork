@@ -63,6 +63,11 @@ proxy_port="${HETERONETWORK_DB_PROXY_PORT:-$DEFAULT_PROXY_PORT}"
 postgres_major="${HETERONETWORK_DB_POSTGRES_MAJOR:-$DEFAULT_POSTGRES_MAJOR}"
 topology_revision="${HETERONETWORK_DB_TOPOLOGY_REVISION:-1}"
 network_plane="${HETERONETWORK_DB_NETWORK_PLANE:-$DEFAULT_NETWORK_PLANE}"
+resource_profile="${HETERONETWORK_DB_RESOURCE_PROFILE:-}"
+if [[ -z "$resource_profile" && -r /etc/heteronetwork/postgres-resource-profile ]]; then
+  read -r resource_profile </etc/heteronetwork/postgres-resource-profile || true
+fi
+resource_profile="${resource_profile:-standard}"
 
 usage() {
   cat <<'EOF'
@@ -71,6 +76,7 @@ Usage: postgres-ha-node.sh COMMAND [OUTPUT_DIR]
 Commands:
   init-bundle OUTPUT_DIR  Create an offline CA, per-node certificates, and cluster secrets
   extend-bundle DIR       Add certificates and update metadata in an existing private bundle
+  prepare-replica         Install prerequisites and resource limits for a declared standby
   install-node            Install this PostgreSQL/Patroni member and optional DCS voter
   install-dcs-only        Install only this node's etcd DCS voter
   reconfigure-node        Apply a new member map without replacing PostgreSQL data
@@ -447,6 +453,7 @@ validate_common_config() {
   [[ "$topology_revision" =~ ^[1-9][0-9]*$ ]] || die "topology revision must be positive"
   [[ "$network_plane" == "$DEFAULT_NETWORK_PLANE" ]] \
     || die "database network plane must be $DEFAULT_NETWORK_PLANE"
+  validate_resource_profile
   member_rows >/dev/null
   validate_member_identities
   dcs_member_rows >/dev/null
@@ -502,6 +509,32 @@ validate_common_config() {
   fi
   application_cidrs >/dev/null
   extra_hba_rows >/dev/null
+}
+
+validate_resource_profile() {
+  case "$resource_profile" in
+    standard|hdd-standby|ssd-standby) ;;
+    *) die "unknown PostgreSQL resource profile" ;;
+  esac
+}
+
+render_standby_parameters() {
+  case "$resource_profile" in
+    hdd-standby) printf '    effective_io_concurrency: 1\n    maintenance_io_concurrency: 1\n' ;;
+    ssd-standby) printf '    effective_io_concurrency: 32\n    maintenance_io_concurrency: 16\n' ;;
+  esac
+}
+
+render_resource_budget() {
+  printf '[Service]\nCPUAccounting=yes\nIOAccounting=yes\nMemoryAccounting=yes\n'
+  case "$resource_profile" in
+    hdd-standby)
+      printf 'CPUWeight=20\nIOWeight=10\nMemoryHigh=640M\nIOSchedulingClass=best-effort\nIOSchedulingPriority=7\n'
+      ;;
+    ssd-standby)
+      printf 'CPUWeight=60\nIOWeight=50\nMemoryHigh=896M\n'
+      ;;
+  esac
 }
 
 validate_node_config() {
@@ -755,14 +788,24 @@ EOF
       sslrootcert: ${state_dir}/pki/ca.crt
   parameters:
     unix_socket_directories: /run/postgresql
+EOF
+  render_standby_parameters
+  case "$resource_profile" in
+    hdd-standby) printf "  basebackup:\n    max-rate: '8M'\n" ;;
+    ssd-standby) printf "  basebackup:\n    max-rate: '32M'\n" ;;
+  esac
+  cat <<EOF
 
 watchdog:
   mode: "off"
 
 tags:
-  clonefrom: true
-  failover_priority: 1
 EOF
+  if [[ "$resource_profile" == hdd-standby ]]; then
+    printf '  clonefrom: false\n  nosync: true\n  failover_priority: 0\n'
+  else
+    printf '  clonefrom: true\n  failover_priority: 1\n'
+  fi
 }
 
 render_pg_hba_entries() {
@@ -1310,6 +1353,39 @@ install_postgresql_packages() {
       systemctl disable "postgresql@${version}-${cluster}.service" >/dev/null 2>&1 || true
     done < <(pg_lsclusters --no-header)
   fi
+}
+
+prepare_replica() {
+  require_root
+  validate_resource_profile
+  [[ "$resource_profile" != standard ]] || die "replica preparation requires an explicit standby profile"
+  [[ "$postgres_major" =~ ^[0-9]{2}$ ]] || die "PostgreSQL major must be a two-digit version"
+  local -a apt=(apt-get -o DPkg::Lock::Timeout=300)
+  export DEBIAN_FRONTEND=noninteractive
+  if ! command -v pg_lsclusters >/dev/null 2>&1; then
+    "${apt[@]}" update
+    "${apt[@]}" install --yes --no-install-recommends postgresql-common
+  fi
+  grep -Eq "^include_dir ['\"]?/etc/postgresql-common/createcluster\.d" /etc/postgresql-common/createcluster.conf \
+    || die "PostgreSQL package does not load the cluster creation policy directory"
+  install -d -m 0755 /etc/postgresql-common/createcluster.d
+  printf 'create_main_cluster = false\n' | install -o root -g root -m 0644 /dev/stdin \
+    /etc/postgresql-common/createcluster.d/99-heteronetwork-replica.conf
+  if [[ ! -x "/usr/lib/postgresql/${postgres_major}/bin/postgres" \
+      || ! -x /usr/sbin/haproxy ]]; then
+    install_postgresql_packages
+  fi
+  install -d -m 0755 /opt/heteronetwork/postgres-ha
+  if [[ ! -x /opt/heteronetwork/postgres-ha/patroni/bin/patroni ]]; then
+    install_patroni
+  fi
+  if [[ "$resource_profile" == ssd-standby && ! -x /opt/heteronetwork/postgres-ha/etcdctl ]]; then
+    install_etcd
+  fi
+  install -d -m 0755 /etc/systemd/system/heteronetwork-db.service.d
+  render_resource_budget | install -o root -g root -m 0644 /dev/stdin \
+    /etc/systemd/system/heteronetwork-db.service.d/20-resource-budget.conf
+  systemctl daemon-reload
 }
 
 install_etcd() {
@@ -2196,6 +2272,21 @@ self_test() {
   grep -Fq 'max_replication_slots: 36' "$test_dir/patroni.yml"
   grep -Fq 'max_connections: 300' "$test_dir/patroni.yml"
   grep -Fq 'listen: 100.64.10.1,10.250.0.1:55432' "$test_dir/patroni.yml"
+  (
+    resource_profile=hdd-standby
+    render_patroni_config >"$test_dir/hdd-patroni.yml"
+    render_resource_budget >"$test_dir/hdd-budget.conf"
+    grep -Fxq "    max-rate: '8M'" "$test_dir/hdd-patroni.yml"
+    grep -Fxq '  nosync: true' "$test_dir/hdd-patroni.yml"
+    grep -Fxq '  failover_priority: 0' "$test_dir/hdd-patroni.yml"
+    grep -Fxq 'MemoryHigh=640M' "$test_dir/hdd-budget.conf"
+    resource_profile=ssd-standby
+    render_patroni_config >"$test_dir/ssd-patroni.yml"
+    render_resource_budget >"$test_dir/ssd-budget.conf"
+    grep -Fxq "    max-rate: '32M'" "$test_dir/ssd-patroni.yml"
+    grep -Fxq '  failover_priority: 1' "$test_dir/ssd-patroni.yml"
+    grep -Fxq 'MemoryHigh=896M' "$test_dir/ssd-budget.conf"
+  )
   [[ "$(grep -c 'hostssl keycloak keycloak 10.250.0.[45]/32 scram-sha-256' \
     "$test_dir/patroni.yml")" == "4" ]]
   grep -Fq '100.64.10.4:12380' "$test_dir/etcd.yml"
@@ -2659,6 +2750,9 @@ case "${1:-}" in
   validate-bundle)
     shift
     validate_bundle "${1:-}"
+    ;;
+  prepare-replica)
+    prepare_replica
     ;;
   install-node)
     install_node
