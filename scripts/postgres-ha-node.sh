@@ -15,6 +15,7 @@ readonly DEFAULT_DCS_METRICS_PORT="12381"
 readonly DEFAULT_PROXY_PORT="25432"
 readonly DEFAULT_POSTGRES_MAJOR="17"
 readonly DEFAULT_MAX_CONNECTIONS="300"
+readonly DEFAULT_MAX_SLOT_WAL_KEEP_SIZE="4GB"
 readonly DEFAULT_NETWORK_PLANE="underlay-v1"
 readonly PATRONI_VERSION="4.1.4"
 readonly ETCD_VERSION="v3.6.11"
@@ -743,6 +744,7 @@ bootstrap:
         wal_log_hints: "on"
         max_wal_senders: ${replication_capacity}
         max_replication_slots: ${replication_capacity}
+        max_slot_wal_keep_size: ${DEFAULT_MAX_SLOT_WAL_KEEP_SIZE}
         max_connections: ${DEFAULT_MAX_CONNECTIONS}
         ssl: "on"
         ssl_min_protocol_version: TLSv1.2
@@ -2127,14 +2129,36 @@ reconcile_patroni_config() {
   synchronous_count="$(synchronous_standby_count)"
   [[ -x /opt/heteronetwork/postgres-ha/patroni/bin/patronictl ]] \
     || die "patronictl is not installed"
+  local -a settings=(
+    --set "synchronous_node_count=${synchronous_count}"
+    --set "postgresql.parameters.max_connections=${DEFAULT_MAX_CONNECTIONS}"
+  )
+  local slot_budget_ready
+  # Leave existing subscriptions and lagged replicas time to catch up before
+  # enabling the limit on an existing cluster.
+  if slot_budget_ready="$(primary_sql "SELECT NOT EXISTS (
+    SELECT 1 FROM pg_replication_slots WHERE slot_type = 'logical'
+    OR (restart_lsn IS NOT NULL AND pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)
+        >= pg_size_bytes('${DEFAULT_MAX_SLOT_WAL_KEEP_SIZE}') / 2)
+  )" 2>/dev/null)" && [[ "$slot_budget_ready" == t ]]; then
+    settings+=(--set "postgresql.parameters.max_slot_wal_keep_size=${DEFAULT_MAX_SLOT_WAL_KEEP_SIZE}")
+  fi
   env PAGER=cat /opt/heteronetwork/postgres-ha/patroni/bin/patronictl \
-    -c "$state_dir/patroni.yml" \
-    edit-config "$cluster_name" \
-    --set "synchronous_node_count=${synchronous_count}" \
-    --set "postgresql.parameters.max_connections=${DEFAULT_MAX_CONNECTIONS}" \
-    --force >/dev/null
+    -c "$state_dir/patroni.yml" edit-config "$cluster_name" "${settings[@]}" --force >/dev/null
   printf 'Patroni requires %s synchronous standbys and allows %s client connections.\n' \
     "$synchronous_count" "$DEFAULT_MAX_CONNECTIONS"
+  if [[ "$slot_budget_ready" == t ]]; then
+    printf 'Replication slot WAL retention is limited to %s at checkpoints.\n' "$DEFAULT_MAX_SLOT_WAL_KEEP_SIZE"
+  fi
+}
+
+primary_sql() {
+  local superuser_password
+  superuser_password="$(read_cluster_secret superuser)"
+  PGCONNECT_TIMEOUT=3 PGOPTIONS='-c statement_timeout=3000' PGPASSWORD="$superuser_password" \
+    /usr/lib/postgresql/"$postgres_major"/bin/psql \
+      "host=${service_name} hostaddr=127.0.0.1 port=${proxy_port} dbname=postgres user=postgres sslmode=verify-full sslrootcert=${state_dir}/pki/ca.crt" \
+      --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 --command="$1"
 }
 
 status_cluster() {
@@ -2182,14 +2206,8 @@ verify_cluster() {
     || die "expected $expected_members healthy PostgreSQL members"
   ((primaries == 1)) || die "expected exactly one PostgreSQL primary, found $primaries"
 
-  local superuser_password
-  superuser_password="$(read_cluster_secret superuser)"
   local replication streaming_count sync_count
-  replication="$(PGPASSWORD="$superuser_password" \
-    /usr/lib/postgresql/"$postgres_major"/bin/psql \
-      "host=${service_name} hostaddr=127.0.0.1 port=${proxy_port} dbname=postgres user=postgres sslmode=verify-full sslrootcert=${state_dir}/pki/ca.crt connect_timeout=3" \
-      --no-psqlrc --tuples-only --no-align \
-      --command="SELECT count(*) FILTER (WHERE state = 'streaming'), count(*) FILTER (WHERE sync_state IN ('sync', 'quorum')) FROM pg_stat_replication")"
+  replication="$(primary_sql "SELECT count(*) FILTER (WHERE state = 'streaming'), count(*) FILTER (WHERE sync_state IN ('sync', 'quorum')) FROM pg_stat_replication")"
   IFS='|' read -r streaming_count sync_count <<<"$replication"
   [[ "$streaming_count" =~ ^[0-9]+$ && "$sync_count" =~ ^[0-9]+$ ]] \
     || die "invalid PostgreSQL replication status: $replication"
@@ -2270,6 +2288,7 @@ self_test() {
   grep -Fq 'synchronous_node_count: 2' "$test_dir/patroni.yml"
   grep -Fq 'max_wal_senders: 36' "$test_dir/patroni.yml"
   grep -Fq 'max_replication_slots: 36' "$test_dir/patroni.yml"
+  grep -Fq 'max_slot_wal_keep_size: 4GB' "$test_dir/patroni.yml"
   grep -Fq 'max_connections: 300' "$test_dir/patroni.yml"
   grep -Fq 'listen: 100.64.10.1,10.250.0.1:55432' "$test_dir/patroni.yml"
   (
