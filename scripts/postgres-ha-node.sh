@@ -64,6 +64,7 @@ proxy_port="${HETERONETWORK_DB_PROXY_PORT:-$DEFAULT_PROXY_PORT}"
 postgres_major="${HETERONETWORK_DB_POSTGRES_MAJOR:-$DEFAULT_POSTGRES_MAJOR}"
 topology_revision="${HETERONETWORK_DB_TOPOLOGY_REVISION:-1}"
 network_plane="${HETERONETWORK_DB_NETWORK_PLANE:-$DEFAULT_NETWORK_PLANE}"
+dcs_cluster_token="${HETERONETWORK_DB_DCS_CLUSTER_TOKEN:-${cluster_name}-postgres-dcs-v1}"
 resource_profile="${HETERONETWORK_DB_RESOURCE_PROFILE:-}"
 if [[ -z "$resource_profile" && -r /etc/heteronetwork/postgres-resource-profile ]]; then
   read -r resource_profile </etc/heteronetwork/postgres-resource-profile || true
@@ -438,6 +439,7 @@ application_cidrs() {
 
 validate_common_config() {
   validate_name "$cluster_name"
+  validate_name "$dcs_cluster_token"
   validate_dns_name "$service_name"
   validate_absolute_path "$state_dir"
   validate_absolute_path "$data_dir"
@@ -657,7 +659,7 @@ listen-client-urls: https://127.0.0.1:${dcs_client_port},https://${node_address}
 advertise-client-urls: https://${node_address}:${dcs_client_port}
 listen-metrics-urls: http://127.0.0.1:${dcs_metrics_port}
 initial-cluster: ${initial_cluster}
-initial-cluster-token: ${cluster_name}-postgres-dcs-v1
+initial-cluster-token: ${dcs_cluster_token}
 initial-cluster-state: ${dcs_initial_cluster_state}
 auto-compaction-mode: periodic
 auto-compaction-retention: 1h
@@ -1391,8 +1393,10 @@ prepare_replica() {
 }
 
 install_etcd() {
+  local with_restore="${1:-false}"
   if [[ -x /opt/heteronetwork/postgres-ha/etcd \
-    && -x /opt/heteronetwork/postgres-ha/etcdctl ]] \
+    && -x /opt/heteronetwork/postgres-ha/etcdctl \
+    && ( "$with_restore" != true || -x /opt/heteronetwork/postgres-ha/etcdutl ) ]] \
     && /opt/heteronetwork/postgres-ha/etcd --version 2>/dev/null \
       | grep -Fq "etcd Version: ${ETCD_VERSION#v}"; then
     return 0
@@ -1414,6 +1418,10 @@ install_etcd() {
     /opt/heteronetwork/postgres-ha/etcd
   install -m 0755 "$work_dir/etcd-${ETCD_VERSION}-linux-amd64/etcdctl" \
     /opt/heteronetwork/postgres-ha/etcdctl
+  if [[ "$with_restore" == true ]]; then
+    install -m 0755 "$work_dir/etcd-${ETCD_VERSION}-linux-amd64/etcdutl" \
+      /opt/heteronetwork/postgres-ha/etcdutl
+  fi
   rm -rf "$work_dir"
   trap - RETURN
 }
@@ -2756,6 +2764,10 @@ self_test() {
   trap - RETURN
   printf 'postgres HA renderer self-test passed\n'
 }
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 
 case "${1:-}" in
   init-bundle)
