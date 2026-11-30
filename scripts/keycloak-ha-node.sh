@@ -30,6 +30,7 @@ db_pool_min_size="${HETERONETWORK_KEYCLOAK_DB_POOL_MIN_SIZE:-$DEFAULT_DB_POOL_MI
 db_pool_max_size="${HETERONETWORK_KEYCLOAK_DB_POOL_MAX_SIZE:-$DEFAULT_DB_POOL_MAX_SIZE}"
 db_password_file="${HETERONETWORK_KEYCLOAK_DB_PASSWORD_FILE:-}"
 bootstrap_admin_password_file="${HETERONETWORK_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE:-}"
+dedicated_replica="${HETERONETWORK_KEYCLOAK_DEDICATED_REPLICA:-false}"
 import_dir="${HETERONETWORK_KEYCLOAK_IMPORT_DIR:-}"
 http_port="${HETERONETWORK_KEYCLOAK_HTTP_PORT:-$DEFAULT_HTTP_PORT}"
 management_port="${HETERONETWORK_KEYCLOAK_MANAGEMENT_PORT:-$DEFAULT_MANAGEMENT_PORT}"
@@ -65,12 +66,13 @@ Commands:
 Required environment for configure:
   HETERONETWORK_KEYCLOAK_CLUSTER_BIND_ADDRESS
   HETERONETWORK_KEYCLOAK_DB_PASSWORD_FILE
-  HETERONETWORK_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE
+  HETERONETWORK_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE (except on dedicated replicas of an initialized database)
 
 Optional environment:
   HETERONETWORK_KEYCLOAK_ARCHIVE
   HETERONETWORK_KEYCLOAK_ARCHIVE_URL
   HETERONETWORK_KEYCLOAK_IMPORT_DIR
+  HETERONETWORK_KEYCLOAK_DEDICATED_REPLICA
   HETERONETWORK_KEYCLOAK_DB_URL
   HETERONETWORK_KEYCLOAK_DB_POOL_INITIAL_SIZE
   HETERONETWORK_KEYCLOAK_DB_POOL_MIN_SIZE
@@ -277,9 +279,11 @@ render_keycloak_start() {
 set -eu
 export KC_DB_PASSWORD
 KC_DB_PASSWORD="$(cat /etc/heteronetwork/keycloak/db.password)"
-export KC_BOOTSTRAP_ADMIN_USERNAME=admin
-export KC_BOOTSTRAP_ADMIN_PASSWORD
-KC_BOOTSTRAP_ADMIN_PASSWORD="$(cat /etc/heteronetwork/keycloak/bootstrap-admin.password)"
+if [ "${HETERONETWORK_KEYCLOAK_DEDICATED_REPLICA:-false}" != true ]; then
+  export KC_BOOTSTRAP_ADMIN_USERNAME=admin
+  export KC_BOOTSTRAP_ADMIN_PASSWORD
+  KC_BOOTSTRAP_ADMIN_PASSWORD="$(cat /etc/heteronetwork/keycloak/bootstrap-admin.password)"
+fi
 exec /opt/heteronetwork/keycloak/bin/kc.sh start --optimized
 EOF
 }
@@ -323,9 +327,17 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
 EOF
+  render_replica_install_target
+}
+
+render_replica_install_target() {
+  if [[ "$dedicated_replica" == true ]]; then
+    printf '\n[Install]\nWantedBy=multi-user.target\n'
+  fi
 }
 
 remove_legacy_service_enablement() {
+  [[ "$dedicated_replica" != true ]] || return 0
   local path
   for path in \
     /etc/systemd/system/multi-user.target.wants/heteronetwork-keycloak.service \
@@ -519,6 +531,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=
 AmbientCapabilities=
 EOF
+  render_replica_install_target
 }
 
 install_backchannel_configuration() {
@@ -551,8 +564,13 @@ configure_replica() {
     || die "heteronetwork-db-proxy.service is not active"
   validate_secret_file "$db_password_file" \
     "HETERONETWORK_KEYCLOAK_DB_PASSWORD_FILE"
-  validate_secret_file "$bootstrap_admin_password_file" \
-    "HETERONETWORK_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE"
+  if [[ "$dedicated_replica" == true ]]; then
+    [[ -z "$import_dir" && -z "$bootstrap_admin_password_file" ]] \
+      || die "dedicated replicas use the existing realms and database credentials"
+  else
+    validate_secret_file "$bootstrap_admin_password_file" \
+      "HETERONETWORK_KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD_FILE"
+  fi
   validate_private_ipv4 "$cluster_bind_address"
   validate_port "$http_port" "HETERONETWORK_KEYCLOAK_HTTP_PORT"
   validate_port "$management_port" "HETERONETWORK_KEYCLOAK_MANAGEMENT_PORT"
@@ -565,8 +583,10 @@ configure_replica() {
   install -d -o root -g keycloak -m 0750 "$keycloak_config_dir"
   install -o root -g keycloak -m 0640 \
     "$db_password_file" "$keycloak_config_dir/db.password"
-  install -o root -g keycloak -m 0640 \
-    "$bootstrap_admin_password_file" "$keycloak_config_dir/bootstrap-admin.password"
+  if [[ "$dedicated_replica" != true ]]; then
+    install -o root -g keycloak -m 0640 \
+      "$bootstrap_admin_password_file" "$keycloak_config_dir/bootstrap-admin.password"
+  fi
 
   if [[ -n "$import_dir" ]]; then
     [[ "$import_dir" == /* && -d "$import_dir" && ! -L "$import_dir" ]] \
@@ -619,7 +639,7 @@ activate_replica() {
   prepared_release_is_valid || die "pinned Keycloak release is not prepared"
   [[ -f "$install_dir/conf/keycloak.conf" \
     && -f "$keycloak_config_dir/db.password" \
-    && -f "$keycloak_config_dir/bootstrap-admin.password" \
+    && ( "$dedicated_replica" == true || -f "$keycloak_config_dir/bootstrap-admin.password" ) \
     && -f "$backchannel_config_dir/haproxy.cfg" ]] \
     || die "Keycloak replica is not configured"
 

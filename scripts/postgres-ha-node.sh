@@ -806,9 +806,9 @@ watchdog:
 tags:
 EOF
   if [[ "$resource_profile" == hdd-standby ]]; then
-    printf '  clonefrom: false\n  nosync: true\n  failover_priority: 0\n'
+    printf '  clonefrom: false\n  sync_priority: 1\n  failover_priority: 0\n'
   else
-    printf '  clonefrom: true\n  failover_priority: 1\n'
+    printf '  clonefrom: true\n  sync_priority: 100\n  failover_priority: 1\n'
   fi
 }
 
@@ -2304,13 +2304,14 @@ self_test() {
     render_patroni_config >"$test_dir/hdd-patroni.yml"
     render_resource_budget >"$test_dir/hdd-budget.conf"
     grep -Fxq "    max-rate: '8M'" "$test_dir/hdd-patroni.yml"
-    grep -Fxq '  nosync: true' "$test_dir/hdd-patroni.yml"
+    grep -Fxq '  sync_priority: 1' "$test_dir/hdd-patroni.yml"
     grep -Fxq '  failover_priority: 0' "$test_dir/hdd-patroni.yml"
     grep -Fxq 'MemoryHigh=640M' "$test_dir/hdd-budget.conf"
     resource_profile=ssd-standby
     render_patroni_config >"$test_dir/ssd-patroni.yml"
     render_resource_budget >"$test_dir/ssd-budget.conf"
     grep -Fxq "    max-rate: '32M'" "$test_dir/ssd-patroni.yml"
+    grep -Fxq '  sync_priority: 100' "$test_dir/ssd-patroni.yml"
     grep -Fxq '  failover_priority: 1' "$test_dir/ssd-patroni.yml"
     grep -Fxq 'MemoryHigh=896M' "$test_dir/ssd-budget.conf"
   )
