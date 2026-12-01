@@ -3,8 +3,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
+import json
 import os
 from pathlib import Path
+import re
+import socket
 import subprocess
 import syslog
 import time
@@ -28,9 +31,9 @@ def execute(label, argv, timeout, env=None):
 
 def main():
     syslog.openlog("heteronetwork-postgres-latency-e2e")
-    service_lookup = ["kubectl", "--kubeconfig", "/etc/kubernetes/admin.conf", "--request-timeout=5s",
-                      "-n", "kube-system", "get", "service", "postgres-ha-connector",
-                      "-o", "jsonpath={.spec.clusterIP}"]
+    kubectl = ["kubectl", "--kubeconfig", "/etc/kubernetes/admin.conf", "--request-timeout=5s",
+               "-n", "kube-system"]
+    service_lookup = [*kubectl, "get", "service", "postgres-ha-connector", "-o", "jsonpath={.spec.clusterIP}"]
     for attempt in range(3):
         try:
             result = execute("Kubernetes Service lookup", service_lookup, 7)
@@ -40,6 +43,29 @@ def main():
                 raise
             time.sleep(1)
     address = str(ipaddress.IPv4Address(result.stdout))
+    # Use the network namespace of the local connector to exercise normal Pod
+    # Service routing. The client and the credential stay on the database host.
+    pods = execute(
+        "verification Pod lookup",
+        [*kubectl, "get", "pods", "-l", "heteronetwork.io/identity-connector=dedicated-ha",
+         "--field-selector", f"spec.nodeName={socket.gethostname()}", "-o", "json"], 7,
+    )
+    containers = [
+        container["containerID"].removeprefix("containerd://")
+        for pod in json.loads(pods.stdout)["items"]
+        if not pod["metadata"].get("deletionTimestamp") and not pod["spec"].get("hostNetwork")
+        for container in pod["status"].get("containerStatuses", []) if container.get("ready")
+    ]
+    if not containers or not re.fullmatch("[0-9a-f]{64}", containers[0]):
+        raise RuntimeError("a ready non-host-network verification Pod is required")
+    inspection = execute(
+        "verification Pod namespace",
+        ["crictl", "--runtime-endpoint", "unix:///run/containerd/containerd.sock", "inspect", containers[0]], 5,
+    )
+    pid = json.loads(inspection.stdout)["info"]["pid"]
+    if type(pid) is not int or pid < 2:
+        raise RuntimeError("invalid verification Pod PID")
+
     credentials = Path("/etc/heteronetwork/postgres-ha/secrets/keycloak.password")
     env = {
         **os.environ,
@@ -57,7 +83,7 @@ def main():
     def query(port):
         response = execute(
             f"SQL on port {port}",
-            ["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c",
+            ["nsenter", "--target", str(pid), "--net", "--", "psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c",
              "SELECT pg_is_in_recovery(), host(inet_server_addr()) FROM pg_sleep(0.25)"],
             timeout=8, env={**env, "PGPORT": str(port)},
         )
