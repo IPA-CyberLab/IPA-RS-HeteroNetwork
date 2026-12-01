@@ -19,6 +19,7 @@ PRIVATE_DIRECTORIES = (
     "docs/incidents/",
     "docs/verification/",
 )
+PUBLIC_SCHEDULER = "deploy/gitops/latency-scheduler"
 SECRET_FILE = re.compile(
     r"(?:^|/)(?:\.key|known_hosts|terraform\.tfstate(?:\..*)?|"
     r"\.env(?:\.(?!example$).*)?|[^/]+\.(?:tfvars|kubeconfig|p12|key))$",
@@ -35,7 +36,8 @@ def is_private(path):
         path.startswith(PRIVATE_DIRECTORIES)
         or (
             path.startswith("deploy/gitops/")
-            and not path.startswith("deploy/gitops/latency-scheduler/")
+            and path != PUBLIC_SCHEDULER
+            and not path.startswith(PUBLIC_SCHEDULER + "/")
         )
         or SECRET_FILE.search(path)
     )
