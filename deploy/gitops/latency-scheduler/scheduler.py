@@ -14,7 +14,7 @@ import socket
 import ssl
 from threading import BoundedSemaphore, Thread
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 
 RESOURCE = "scheduling.heteronetwork.io/latency-ms"
@@ -274,29 +274,52 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, data):
         self.send_response_body(status, json.dumps(data, separators=(",", ":")).encode())
 
+    def request_body(self):
+        encoding = self.headers.get("Transfer-Encoding")
+        if not encoding:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_RESPONSE_BYTES:
+                raise ValueError("invalid request size")
+            return self.rfile.read(length)
+        if encoding.lower() != "chunked":
+            raise ValueError("unsupported request encoding")
+        # The Kubernetes API proxy can forward a streamed POST as chunked HTTP.
+        body = bytearray()
+        while True:
+            line = self.rfile.readline(32)
+            if not re.fullmatch(rb"[0-9a-fA-F]{1,8}\r\n", line):
+                raise ValueError("invalid HTTP chunk size")
+            size = int(line, 16)
+            if not size:
+                return body
+            if size > MAX_RESPONSE_BYTES - len(body):
+                raise ValueError("invalid request size")
+            body.extend(self.rfile.read(size))
+            if self.rfile.read(2) != b"\r\n":
+                raise ValueError("invalid HTTP chunk terminator")
+
     def do_GET(self):
         app = self.server.app
-        if self.path == "/healthz":
+        path = urlsplit(self.path).path.rstrip("/")
+        if path == "/healthz":
             self.send_json(200, {"ok": True})
-        elif self.path == "/samples" and isinstance(app, Probe):
+        elif path == "/samples" and isinstance(app, Probe):
             self.send_json(200, app.samples())
-        elif self.path == "/metrics" and isinstance(app, Extender):
+        elif path == "/metrics" and isinstance(app, Extender):
             self.send_response_body(200, app.metrics().encode(), "text/plain; version=0.0.4")
         else:
             self.send_error(404)
 
     def do_POST(self):
-        if not isinstance(self.server.app, Extender) or self.path not in ("/filter", "/prioritize"):
+        path = urlsplit(self.path).path.rstrip("/")
+        if not isinstance(self.server.app, Extender) or path not in ("/filter", "/prioritize"):
             self.send_error(404)
             return
         try:
-            length = int(self.headers["Content-Length"])
-            if not 0 < length <= MAX_RESPONSE_BYTES:
-                raise ValueError("invalid request size")
-            request = json.loads(self.rfile.read(length))
-            self.send_json(200, self.server.app.evaluate(request, self.path == "/prioritize"))
+            request = json.loads(self.request_body())
+            self.send_json(200, self.server.app.evaluate(request, path == "/prioritize"))
         except (ValueError, TypeError, KeyError) as error:
-            if self.path == "/filter":
+            if path == "/filter":
                 self.send_json(200, {"Error": str(error)})
             else:
                 self.send_json(400, {"error": "invalid latency constraint"})
