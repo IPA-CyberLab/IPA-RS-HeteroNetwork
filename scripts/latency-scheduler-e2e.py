@@ -17,7 +17,7 @@ PROFILE = "heteronetwork-latency"
 RESOURCE = "scheduling.heteronetwork.io/latency-ms"
 IMAGE = "python:3.13.7-bookworm@sha256:c900d35aba5fe4c1dc1cd358408baae2902ff2a2926a1d15cc5002c6061ddb2e"
 CONTROL, FAST, SLOW = [f"{CLUSTER}-{suffix}" for suffix in ("control-plane", "worker", "worker2")]
-PROXY = "/api/v1/namespaces/kube-system/services/http:heteronetwork-latency-extender:http/proxy"
+PROXY = "/api/v1/namespaces/kube-system/services/heteronetwork-latency-extender/proxy"
 
 
 def run(*args, **kwargs):

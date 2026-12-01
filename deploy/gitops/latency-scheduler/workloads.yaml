@@ -104,8 +104,7 @@ spec:
   selector:
     app.kubernetes.io/name: heteronetwork-latency-extender
   ports:
-    - name: http
-      port: 8080
+    - port: 8080
       targetPort: http
 ---
 apiVersion: apps/v1

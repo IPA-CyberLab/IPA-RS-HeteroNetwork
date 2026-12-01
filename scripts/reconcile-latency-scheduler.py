@@ -19,7 +19,7 @@ CONFIG = MOUNT / "config.json"
 MANIFEST = Path("manifests/kube-scheduler.yaml")
 RESOURCE = "scheduling.heteronetwork.io/latency-ms"
 REVISION = "scheduling.heteronetwork.io/config-revision"
-EXTENDER_PROXY = "/api/v1/namespaces/kube-system/services/http:heteronetwork-latency-extender:http/proxy"
+EXTENDER_PROXY = "/api/v1/namespaces/kube-system/services/heteronetwork-latency-extender/proxy"
 
 
 def write_atomic(destination, content, mode=0o600):

@@ -47,7 +47,7 @@ jobs:
             - role: worker
             - role: worker
           YAML
-          "$root/kind" create cluster --name hnn-latency-e2e --wait 180s --config "$root/cluster.yaml" +            --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          "$root/kind" create cluster --name hnn-latency-e2e --wait 180s --config "$root/cluster.yaml" --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
       - name: Verify RTT threshold, native resource fit, and recovery with real network delay
         run: python3 -B scripts/latency-scheduler-e2e.py
       - name: Print isolated cluster diagnostics
