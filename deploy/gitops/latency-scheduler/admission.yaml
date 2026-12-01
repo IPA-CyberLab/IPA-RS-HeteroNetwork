@@ -1,0 +1,86 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: heteronetwork-latency-profile
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: requests-latency
+      expression: >-
+        object.spec.containers.exists(c, has(c.resources) &&
+          ((has(c.resources.requests) && 'scheduling.heteronetwork.io/latency-ms' in c.resources.requests) ||
+           (has(c.resources.limits) && 'scheduling.heteronetwork.io/latency-ms' in c.resources.limits)))
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler'
+          ? [JSONPatch{op: 'add', path: '/spec/schedulerName', value: 'heteronetwork-latency'}]
+          : []
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: heteronetwork-latency-profile
+spec:
+  policyName: heteronetwork-latency-profile
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: heteronetwork-latency-request
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  variables:
+    - name: resource
+      expression: "'scheduling.heteronetwork.io/latency-ms'"
+    - name: targetKey
+      expression: "'scheduling.heteronetwork.io/latency-target'"
+    - name: requests
+      expression: >-
+        object.spec.containers.filter(c, has(c.resources) && has(c.resources.requests) &&
+          variables.resource in c.resources.requests)
+    - name: hasTarget
+      expression: has(object.metadata.annotations) && variables.targetKey in object.metadata.annotations
+  validations:
+    - expression: >-
+        !has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.resources) ||
+          ((!has(c.resources.requests) || !(variables.resource in c.resources.requests)) &&
+           (!has(c.resources.limits) || !(variables.resource in c.resources.limits))))
+      message: latency-ms belongs in an application container's resources
+    - expression: >-
+        size(variables.requests) == 0
+          ? !variables.hasTarget && object.spec.schedulerName != 'heteronetwork-latency'
+          : size(variables.requests) == 1 && variables.hasTarget &&
+            object.spec.schedulerName == 'heteronetwork-latency' &&
+            (!has(object.spec.nodeName) || object.spec.nodeName == '')
+      message: latency scheduling requires one container latency-ms request and a target, using the scheduler to choose a node
+    - expression: >-
+        variables.requests.all(c,
+          c.resources.requests[variables.resource].matches('^[1-9][0-9]{0,2}$'))
+      message: latency-ms must be an integer from 1 to 999
+    - expression: >-
+        !variables.hasTarget || object.metadata.annotations[variables.targetKey].matches(
+          '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+      message: latency-target must have the form [namespace/]service:port-name
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: heteronetwork-latency-request
+spec:
+  policyName: heteronetwork-latency-request
+  validationActions: ["Deny"]

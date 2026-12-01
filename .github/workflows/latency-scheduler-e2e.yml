@@ -1,0 +1,62 @@
+name: Pod latency scheduling E2E
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/latency-scheduler-e2e.yml'
+      - 'deploy/gitops/latency-scheduler/**'
+      - 'scripts/*latency-scheduler*.py'
+  pull_request:
+    paths:
+      - '.github/workflows/latency-scheduler-e2e.yml'
+      - 'deploy/gitops/latency-scheduler/**'
+      - 'scripts/*latency-scheduler*.py'
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      KUBECONFIG: /tmp/hnn-latency-e2e/kubeconfig
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Create an isolated control plane and two workers
+        run: |
+          set -euo pipefail
+          root="$(dirname "$KUBECONFIG")"
+          mkdir -p "$root"
+          version=v0.33.0
+          url="https://github.com/kubernetes-sigs/kind/releases/download/$version/kind-linux-amd64"
+          for suffix in '' .sha256sum; do
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 "$url$suffix" -o "$root/kind$suffix"
+          done
+          printf '%s  %s\n' "$(awk 'NR == 1 {print $1}' "$root/kind.sha256sum")" "$root/kind" | sha256sum -c
+          chmod 0755 "$root/kind"
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
+          cat >"$root/cluster.yaml" <<'YAML'
+          apiVersion: kind.x-k8s.io/v1alpha4
+          kind: Cluster
+          nodes:
+            - role: control-plane
+            - role: worker
+            - role: worker
+          YAML
+          "$root/kind" create cluster --name hnn-latency-e2e --wait 180s --config "$root/cluster.yaml" +            --image kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+      - name: Verify RTT threshold, native resource fit, and recovery with real network delay
+        run: python3 -B scripts/latency-scheduler-e2e.py
+      - name: Print isolated cluster diagnostics
+        if: failure()
+        run: |
+          kubectl --context kind-hnn-latency-e2e get pods -A -o wide || true
+          kubectl --context kind-hnn-latency-e2e get events -A --sort-by=.lastTimestamp | tail -n 100 || true
+          kubectl --context kind-hnn-latency-e2e -n kube-system logs -l component=kube-scheduler --tail=80 || true
+          kubectl --context kind-hnn-latency-e2e -n kube-system logs -l app.kubernetes.io/name=heteronetwork-latency-extender --tail=40 || true
+      - name: Delete the isolated cluster
+        if: always()
+        run: /tmp/hnn-latency-e2e/kind delete cluster --name hnn-latency-e2e || true

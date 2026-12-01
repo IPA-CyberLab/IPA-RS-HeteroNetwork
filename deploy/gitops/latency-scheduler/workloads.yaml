@@ -1,0 +1,217 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: heteronetwork-latency-probe
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: heteronetwork-latency-probe
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: heteronetwork-latency-probe
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: heteronetwork-latency-probe
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: heteronetwork-latency-probe
+    spec:
+      serviceAccountName: heteronetwork-latency-probe
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: heteronetwork.io/control-plane-only
+                    operator: NotIn
+                    values: ["true"]
+                  - key: heteronetwork.io/lifecycle
+                    operator: NotIn
+                    values: ["stopped"]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probe
+          image: python:3.13.7-bookworm@sha256:c900d35aba5fe4c1dc1cd358408baae2902ff2a2926a1d15cc5002c6061ddb2e
+          command: ["python3", "-Bu", "/opt/scheduler/scheduler.py"]
+          env:
+            - name: ROLE
+              value: probe
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: SERVICE_NETWORKS
+              valueFrom:
+                configMapKeyRef:
+                  name: heteronetwork-latency-code
+                  key: service-networks
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              cpu: 150m
+              memory: 80Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: code
+              mountPath: /opt/scheduler
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: heteronetwork-latency-code
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: heteronetwork-latency-extender
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8080"
+spec:
+  selector:
+    app.kubernetes.io/name: heteronetwork-latency-extender
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: heteronetwork-latency-extender
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: heteronetwork-latency-extender
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: heteronetwork-latency-extender
+    spec:
+      serviceAccountName: heteronetwork-latency-extender
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/os: linux
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: heteronetwork.io/control-plane-only
+                    operator: NotIn
+                    values: ["true"]
+                  - key: heteronetwork.io/lifecycle
+                    operator: NotIn
+                    values: ["stopped"]
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: heteronetwork-latency-extender
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: extender
+          image: python:3.13.7-bookworm@sha256:c900d35aba5fe4c1dc1cd358408baae2902ff2a2926a1d15cc5002c6061ddb2e
+          command: ["python3", "-Bu", "/opt/scheduler/scheduler.py"]
+          env:
+            - name: ROLE
+              value: extender
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SERVICE_NETWORKS
+              valueFrom:
+                configMapKeyRef:
+                  name: heteronetwork-latency-code
+                  key: service-networks
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 15m
+              memory: 28Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: code
+              mountPath: /opt/scheduler
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: heteronetwork-latency-code
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: heteronetwork-latency-probe
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: heteronetwork-latency-probe
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: heteronetwork-latency-extender
+      ports:
+        - port: 8080
+          protocol: TCP

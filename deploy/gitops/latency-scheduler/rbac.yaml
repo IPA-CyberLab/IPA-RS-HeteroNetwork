@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: heteronetwork-latency-probe
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: heteronetwork-latency-extender
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: heteronetwork-latency-target-discovery
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: heteronetwork-latency-target-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: heteronetwork-latency-target-discovery
+subjects:
+  - kind: ServiceAccount
+    name: heteronetwork-latency-probe
+    namespace: kube-system
+  - kind: ServiceAccount
+    name: heteronetwork-latency-extender
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: heteronetwork-latency-probe-discovery
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: heteronetwork-latency-probe-discovery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: heteronetwork-latency-probe-discovery
+subjects:
+  - kind: ServiceAccount
+    name: heteronetwork-latency-extender
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: heteronetwork-latency-scheduler-proxy
+rules:
+  - apiGroups: [""]
+    resources: ["services/proxy"]
+    resourceNames: ["http:heteronetwork-latency-extender:http"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: heteronetwork-latency-scheduler-proxy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: heteronetwork-latency-scheduler-proxy
+subjects:
+  - kind: User
+    name: system:kube-scheduler
+    apiGroup: rbac.authorization.k8s.io
