@@ -65,6 +65,14 @@ def main():
     pid = json.loads(inspection.stdout)["info"]["pid"]
     if type(pid) is not int or pid < 2:
         raise RuntimeError("invalid verification Pod PID")
+    pod_network = ["nsenter", "--target", str(pid), "--net", "--"]
+    dns = execute(
+        "PostgreSQL DNS lookup",
+        [*pod_network, "dig", "+short", "+time=2", "+tries=1",
+         "@10.96.0.10", "postgres.heteronetwork.internal.", "A"], 4,
+    )
+    if dns.stdout.splitlines() != [address]:
+        raise RuntimeError("PostgreSQL hostname did not resolve to the Kubernetes Service")
 
     credentials = Path("/etc/heteronetwork/postgres-ha/secrets/keycloak.password")
     env = {
@@ -83,7 +91,7 @@ def main():
     def query(port):
         response = execute(
             f"SQL on port {port}",
-            ["nsenter", "--target", str(pid), "--net", "--", "psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c",
+            [*pod_network, "psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c",
              "SELECT pg_is_in_recovery(), host(inet_server_addr()) FROM pg_sleep(0.25)"],
             timeout=8, env={**env, "PGPORT": str(port)},
         )
