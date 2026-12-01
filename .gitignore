@@ -40,3 +40,21 @@ clients/windows/.build/
 
 /deploy/http-mesh/cloudflare/node_modules/
 /deploy/http-mesh/cloudflare/.wrangler/
+
+# Site inventories and runtime configuration live outside the public repository.
+/deployment/
+/private/
+/deploy/ansible/
+/deploy/coder/
+/deploy/environments/
+/deploy/gitops/*
+!/deploy/gitops/latency-scheduler/
+!/deploy/gitops/latency-scheduler/**
+/deploy/monitoring/
+/deploy/terraform/
+/docs/incidents/
+/docs/verification/
+*.tfstate*
+*.tfvars
+*.kubeconfig
+*.p12

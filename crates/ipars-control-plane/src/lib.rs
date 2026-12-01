@@ -9296,7 +9296,10 @@ mod tests {
             .iter()
             .find(|node| node.node_id == node_id)
             .ok_or("renamed node was absent from topology")?;
-        assert_eq!(topology_node.display_name.as_deref(), Some("example-node-8aaad"));
+        assert_eq!(
+            topology_node.display_name.as_deref(),
+            Some("example-node-8aaad")
+        );
         assert_eq!(topology_node.hostname.as_deref(), Some("compute-vm"));
 
         assert!(matches!(

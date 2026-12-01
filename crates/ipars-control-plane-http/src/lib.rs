@@ -12974,7 +12974,10 @@ exit 47
         assert_eq!(renamed_node.status(), StatusCode::OK);
         let renamed_node = axum::body::to_bytes(renamed_node.into_body(), usize::MAX).await?;
         let renamed_node: NodeRecord = serde_json::from_slice(&renamed_node)?;
-        assert_eq!(renamed_node.display_name.as_deref(), Some("example-node-8aaad"));
+        assert_eq!(
+            renamed_node.display_name.as_deref(),
+            Some("example-node-8aaad")
+        );
 
         let invalid_display_name = app
             .clone()
@@ -13531,7 +13534,10 @@ exit 47
                 .map(|classification| classification.observed_endpoint),
             Some(Some(relay_endpoint_a))
         );
-        assert_eq!(relay_node.node.hostname.as_deref(), Some("example-node-55891"));
+        assert_eq!(
+            relay_node.node.hostname.as_deref(),
+            Some("example-node-55891")
+        );
         Ok(())
     }
 

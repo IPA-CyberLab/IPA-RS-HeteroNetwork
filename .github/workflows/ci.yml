@@ -34,6 +34,9 @@ jobs:
       - name: Install pinned Rust components
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
 
+      - name: Check repository contents
+        run: python3 scripts/check-public-source.py
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -101,9 +104,6 @@ jobs:
           bash -n scripts/keycloak-ha-node.sh
           bash -n scripts/keycloak-autopilot.sh
           bash -n scripts/keycloak-autopilot-smoke.sh
-          bash -n scripts/keycloak-ha-e2e.sh
-          bash -n scripts/heteronetwork-console-e2e.sh
-          bash -n scripts/reconcile-owner-console-auth.sh
           bash -n scripts/rollout-console-owner-update.sh
           node --check scripts/keycloak-ha-e2e-smoke.mjs
           scripts/keycloak-autopilot-smoke.sh
