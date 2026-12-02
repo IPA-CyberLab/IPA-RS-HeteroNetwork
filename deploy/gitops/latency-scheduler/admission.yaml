@@ -6,11 +6,15 @@ spec:
   failurePolicy: Fail
   reinvocationPolicy: IfNeeded
   matchConstraints:
+    matchPolicy: Equivalent
+    namespaceSelector: {}
+    objectSelector: {}
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE"]
         resources: ["pods"]
+        scope: "*"
   matchConditions:
     - name: requests-latency
       expression: >-
