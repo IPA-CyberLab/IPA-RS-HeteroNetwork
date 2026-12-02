@@ -46,7 +46,9 @@ waiting Pods as measurements recover. Running Pods retain their placement.
 
 A regular Pod on each workload node measures TCP connection time to the
 Service's ClusterIP every five seconds. The scheduler uses the largest of the
-three most recent successful samples. This measures the route to the TCP
+three most recent successful samples. Each extender refreshes its snapshot
+independently, so a new measurement reaches the replicas on their next refresh
+cycles. This measures the route to the TCP
 listener, including Kubernetes service routing. An application proxy behind
 that listener and workload-specific NetworkPolicies can affect application
 traffic separately.

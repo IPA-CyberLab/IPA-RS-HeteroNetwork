@@ -17,7 +17,8 @@ PROFILE = "heteronetwork-latency"
 RESOURCE = "scheduling.heteronetwork.io/latency-ms"
 IMAGE = "python:3.13.7-bookworm@sha256:c900d35aba5fe4c1dc1cd358408baae2902ff2a2926a1d15cc5002c6061ddb2e"
 CONTROL, FAST, SLOW = [f"{CLUSTER}-{suffix}" for suffix in ("control-plane", "worker", "worker2")]
-PROXY = "/api/v1/namespaces/kube-system/services/heteronetwork-latency-extender/proxy"
+EXTENDER_LABEL = "app.kubernetes.io/name=heteronetwork-latency-extender"
+EXTENDER_PODS = "/api/v1/namespaces/kube-system/pods"
 
 
 def run(*args, **kwargs):
@@ -117,9 +118,24 @@ def pending_for(name, *reasons):
 
 
 def measurements():
-    metrics = kubectl("get", "--raw", PROXY + "/metrics")
-    pattern = r'heteronetwork_scheduler_service_rtt_seconds\{node="([^"]+)",target="' + NAMESPACE + r'/fixture:app"\} ([\d.]+)'
-    return {node: float(seconds) for node, seconds in re.findall(pattern, metrics)}
+    pattern = re.compile(
+        r'^heteronetwork_scheduler_service_rtt_seconds\{node="([^"]+)",target="'
+        + NAMESPACE + r'/fixture:app"\} ([\d.eE+-]+)$',
+        re.MULTILINE,
+    )
+    pods = json.loads(kubectl("-n", "kube-system", "get", "pods", "-l", EXTENDER_LABEL, "-o", "json"))["items"]
+    snapshots = {}
+    for pod in pods:
+        metadata = pod["metadata"]
+        if metadata.get("deletionTimestamp") or not any(
+            condition["type"] == "Ready" and condition["status"] == "True"
+            for condition in pod.get("status", {}).get("conditions", [])
+        ):
+            continue
+        name = metadata["name"]
+        metrics = kubectl("get", "--raw", f"{EXTENDER_PODS}/{name}:8080/proxy/metrics")
+        snapshots[name] = {node: float(seconds) for node, seconds in pattern.findall(metrics)}
+    return snapshots
 
 
 def tc(*args):
@@ -161,9 +177,13 @@ def main():
     try:
         def asymmetric():
             current = measurements()
-            return current.get(FAST, 1) < 0.040 and current.get(SLOW, 0) >= 0.140 and current
+            both_updated = len(current) == 2 and all(
+                samples.get(FAST, 1) < 0.040 and samples.get(SLOW, 0) >= 0.140
+                for samples in current.values()
+            )
+            return current if both_updated else None
 
-        print(eventually("Probes on two workers measured different RTTs to the same Service", asymmetric), flush=True)
+        print(eventually("Both extenders observed the RTT difference between workers", asymmetric), flush=True)
         apply(pod("strict", 40), pod("scored", 700), pod("wait-for-link", 40, SLOW),
               pod("resource-blocked", 40, resource_pressure=True))
         eventually("The 40 ms bound selected the fast worker", lambda: node_of("strict") == FAST)
